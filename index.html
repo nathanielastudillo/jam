@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JAM - P2P Live Audio Streaming</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #app {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2rem;
+            padding: 2rem;
+            position: relative;
+            z-index: 10;
+        }
+
+        h1 {
+            font-size: 3rem;
+            font-weight: 300;
+            letter-spacing: 0.3rem;
+            text-transform: uppercase;
+            margin-bottom: 1rem;
+            opacity: 0.9;
+        }
+
+        #dialContainer {
+            position: relative;
+            width: 320px;
+            height: 320px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #dialCanvas {
+            filter: drop-shadow(0 10px 40px rgba(0,0,0,0.3));
+            cursor: grab;
+            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        #dialCanvas:active {
+            cursor: grabbing;
+        }
+
+        #dialCanvas.rotating {
+            transition: none;
+        }
+
+        #statusMessage {
+            position: absolute;
+            text-align: center;
+            font-size: 1.1rem;
+            opacity: 0.9;
+            pointer-events: none;
+            max-width: 200px;
+            line-height: 1.4;
+        }
+
+        #recordButton {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            background: #dc2626;
+            border: 4px solid white;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            position: relative;
+            box-shadow: 0 4px 20px rgba(220, 38, 38, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #recordButton:hover {
+            transform: scale(1.1);
+            box-shadow: 0 6px 30px rgba(220, 38, 38, 0.6);
+        }
+
+        #recordButton:active {
+            transform: scale(0.95);
+        }
+
+        #recordButton.recording {
+            animation: pulse 1.5s infinite;
+        }
+
+        #recordButton.recording::after {
+            content: '';
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            background: white;
+            border-radius: 4px;
+        }
+
+        @keyframes pulse {
+            0% {
+                box-shadow: 0 4px 20px rgba(220, 38, 38, 0.4);
+            }
+            50% {
+                box-shadow: 0 4px 40px rgba(220, 38, 38, 0.8);
+            }
+            100% {
+                box-shadow: 0 4px 20px rgba(220, 38, 38, 0.4);
+            }
+        }
+
+        #controls {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        #startJamLabel {
+            font-size: 0.9rem;
+            opacity: 0.8;
+            text-transform: uppercase;
+            letter-spacing: 0.1rem;
+        }
+
+        #peerCount {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            padding: 0.5rem 1rem;
+            border-radius: 20px;
+            font-size: 0.9rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        #peerCount::before {
+            content: '';
+            width: 8px;
+            height: 8px;
+            background: #10b981;
+            border-radius: 50%;
+            animation: blink 2s infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        .notification {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255, 255, 255, 0.95);
+            color: #333;
+            padding: 1rem 2rem;
+            border-radius: 30px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+            font-size: 0.9rem;
+            z-index: 1000;
+            animation: slideDown 0.3s ease;
+            transition: opacity 0.3s ease;
+        }
+
+        @keyframes slideDown {
+            from {
+                transform: translate(-50%, -100%);
+                opacity: 0;
+            }
+            to {
+                transform: translate(-50%, 0);
+                opacity: 1;
+            }
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        #volumeIndicator {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            opacity: 0.6;
+        }
+
+        .volumeBar {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.8);
+            transform-origin: center;
+            transition: height 0.1s ease;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <h1>JAM</h1>
+        <div id="dialContainer">
+            <canvas id="dialCanvas" width="320" height="320"></canvas>
+            <div id="volumeIndicator"></div>
+            <div id="statusMessage">Nobody's here, start a jam</div>
+        </div>
+        <div id="controls" class="hidden">
+            <button id="recordButton" title="Start a new jam"></button>
+            <span id="startJamLabel">Start a jam</span>
+        </div>
+    </div>
+
+    <div id="peerCount">
+        <span id="peerCountText">0 peers</span>
+    </div>
+
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <script>
+        class JamApp {
+            constructor() {
+                this.peer = null;
+                this.myStream = null;
+                this.jams = new Map();
+                this.currentJam = null;
+                this.isRecording = false;
+                this.dialAngle = 0;
+                this.targetAngle = 0;
+                this.isDragging = false;
+                this.lastMouseAngle = 0;
+
+                this.canvas = document.getElementById('dialCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.statusMessage = document.getElementById('statusMessage');
+                this.recordButton = document.getElementById('recordButton');
+                this.controls = document.getElementById('controls');
+                this.peerCountText = document.getElementById('peerCountText');
+
+                this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                this.analyser = this.audioContext.createAnalyser();
+                this.analyser.fftSize = 256;
+
+                this.init();
+            }
+
+            async init() {
+                this.peer = new Peer(null, {
+                    host: 'peerjs.com',
+                    port: 443,
+                    secure: true,
+                    path: '/',
+                    config: {
+                        iceServers: [
+                            { urls: 'stun:stun.l.google.com:19302' },
+                            { urls: 'stun:stun1.l.google.com:19302' }
+                        ]
+                    }
+                });
+
+                this.peer.on('open', (id) => {
+                    console.log('My peer ID:', id);
+                    this.broadcastPresence();
+                    this.setupHeartbeat();
+                });
+
+                this.peer.on('connection', (conn) => {
+                    this.handleConnection(conn);
+                });
+
+                this.peer.on('call', (call) => {
+                    this.handleIncomingCall(call);
+                });
+
+                this.setupEventListeners();
+                this.render();
+                this.animate();
+            }
+
+            setupEventListeners() {
+                this.recordButton.addEventListener('click', () => this.toggleRecording());
+
+                this.canvas.addEventListener('mousedown', (e) => this.startDrag(e));
+                this.canvas.addEventListener('mousemove', (e) => this.drag(e));
+                this.canvas.addEventListener('mouseup', () => this.endDrag());
+                this.canvas.addEventListener('mouseleave', () => this.endDrag());
+
+                this.canvas.addEventListener('touchstart', (e) => this.startDrag(e.touches[0]));
+                this.canvas.addEventListener('touchmove', (e) => this.drag(e.touches[0]));
+                this.canvas.addEventListener('touchend', () => this.endDrag());
+            }
+
+            startDrag(e) {
+                if (this.jams.size <= 1) return;
+
+                this.isDragging = true;
+                this.canvas.classList.add('rotating');
+                const rect = this.canvas.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                this.lastMouseAngle = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+            }
+
+            drag(e) {
+                if (!this.isDragging || this.jams.size <= 1) return;
+
+                const rect = this.canvas.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                const currentAngle = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+                const deltaAngle = currentAngle - this.lastMouseAngle;
+
+                this.dialAngle += deltaAngle;
+                this.lastMouseAngle = currentAngle;
+
+                this.selectChannelByAngle();
+            }
+
+            endDrag() {
+                this.isDragging = false;
+                this.canvas.classList.remove('rotating');
+                this.snapToNearestChannel();
+            }
+
+            selectChannelByAngle() {
+                if (this.jams.size === 0) return;
+
+                const anglePerChannel = (Math.PI * 2) / this.jams.size;
+                let normalizedAngle = ((this.dialAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+                const channelIndex = Math.round(normalizedAngle / anglePerChannel) % this.jams.size;
+
+                const jamArray = Array.from(this.jams.keys());
+                const selectedJam = jamArray[channelIndex];
+
+                if (selectedJam !== this.currentJam) {
+                    this.switchToJam(selectedJam);
+                }
+            }
+
+            snapToNearestChannel() {
+                if (this.jams.size === 0) return;
+
+                const anglePerChannel = (Math.PI * 2) / this.jams.size;
+                const jamArray = Array.from(this.jams.keys());
+                const currentIndex = jamArray.indexOf(this.currentJam);
+
+                if (currentIndex !== -1) {
+                    this.targetAngle = currentIndex * anglePerChannel;
+                }
+            }
+
+            switchToJam(jamId) {
+                if (this.currentJam === jamId) return;
+
+                const jamData = this.jams.get(jamId);
+                if (!jamData) return;
+
+                if (this.currentJam) {
+                    const oldJam = this.jams.get(this.currentJam);
+                    if (oldJam && oldJam.audio) {
+                        oldJam.audio.volume = 0;
+                    }
+                }
+
+                this.currentJam = jamId;
+
+                if (jamData.audio) {
+                    jamData.audio.volume = 1;
+                }
+
+                console.log('Switched to jam:', jamId);
+            }
+
+            async toggleRecording() {
+                if (this.isRecording) {
+                    this.stopRecording();
+                } else {
+                    await this.startRecording();
+                }
+            }
+
+            async startRecording() {
+                try {
+                    this.myStream = await navigator.mediaDevices.getUserMedia({
+                        audio: {
+                            echoCancellation: true,
+                            noiseSuppression: true,
+                            autoGainControl: true
+                        }
+                    });
+
+                    this.isRecording = true;
+                    this.recordButton.classList.add('recording');
+
+                    this.jams.set(this.peer.id, {
+                        id: this.peer.id,
+                        isLocal: true,
+                        stream: this.myStream,
+                        audio: null
+                    });
+
+                    this.currentJam = this.peer.id;
+
+                    this.broadcastToAllPeers();
+                    this.showNotification('Started broadcasting');
+                    this.updateUI();
+
+                    const source = this.audioContext.createMediaStreamSource(this.myStream);
+                    source.connect(this.analyser);
+
+                } catch (err) {
+                    console.error('Failed to get audio:', err);
+                    this.showNotification('Failed to access microphone');
+                }
+            }
+
+            stopRecording() {
+                if (this.myStream) {
+                    this.myStream.getTracks().forEach(track => track.stop());
+                    this.myStream = null;
+                }
+
+                this.isRecording = false;
+                this.recordButton.classList.remove('recording');
+
+                this.jams.delete(this.peer.id);
+
+                if (this.currentJam === this.peer.id) {
+                    const nextJam = this.jams.keys().next().value;
+                    this.currentJam = nextJam || null;
+                }
+
+                this.notifyPeersOfDisconnection();
+                this.showNotification('Stopped broadcasting');
+                this.updateUI();
+            }
+
+            broadcastToAllPeers() {
+                const peersToConnect = this.getKnownPeers();
+
+                peersToConnect.forEach(peerId => {
+                    if (peerId !== this.peer.id && !this.jams.has(peerId)) {
+                        const call = this.peer.call(peerId, this.myStream);
+                        if (call) {
+                            call.on('stream', (remoteStream) => {
+                                this.addRemoteJam(peerId, remoteStream);
+                            });
+                        }
+
+                        const conn = this.peer.connect(peerId);
+                        if (conn) {
+                            conn.on('open', () => {
+                                conn.send({ type: 'jam-started', peerId: this.peer.id });
+                            });
+                        }
+                    }
+                });
+            }
+
+            handleConnection(conn) {
+                conn.on('open', () => {
+                    console.log('Connection established with:', conn.peer);
+
+                    if (this.isRecording) {
+                        conn.send({ type: 'jam-active', peerId: this.peer.id });
+                    }
+                });
+
+                conn.on('data', (data) => {
+                    if (data.type === 'jam-started' || data.type === 'jam-active') {
+                        if (!this.jams.has(data.peerId) && data.peerId !== this.peer.id) {
+                            this.connectToPeer(data.peerId);
+                        }
+                    } else if (data.type === 'jam-ended') {
+                        this.removeJam(data.peerId);
+                    } else if (data.type === 'presence') {
+                        this.addKnownPeer(data.peerId);
+                    }
+                });
+
+                conn.on('close', () => {
+                    this.removeJam(conn.peer);
+                });
+            }
+
+            handleIncomingCall(call) {
+                call.answer();
+
+                call.on('stream', (remoteStream) => {
+                    this.addRemoteJam(call.peer, remoteStream);
+                });
+
+                call.on('close', () => {
+                    this.removeJam(call.peer);
+                });
+            }
+
+            connectToPeer(peerId) {
+                if (peerId === this.peer.id || this.jams.has(peerId)) return;
+
+                const conn = this.peer.connect(peerId);
+                conn.on('open', () => {
+                    console.log('Connected to peer:', peerId);
+                });
+            }
+
+            addRemoteJam(peerId, stream) {
+                if (this.jams.has(peerId)) return;
+
+                const audio = new Audio();
+                audio.srcObject = stream;
+                audio.play().catch(e => console.error('Audio play failed:', e));
+
+                this.jams.set(peerId, {
+                    id: peerId,
+                    isLocal: false,
+                    stream: stream,
+                    audio: audio
+                });
+
+                if (!this.currentJam) {
+                    this.currentJam = peerId;
+                    audio.volume = 1;
+                } else {
+                    audio.volume = 0;
+                }
+
+                this.showNotification('New jam joined!');
+                this.updateUI();
+            }
+
+            removeJam(peerId) {
+                const jam = this.jams.get(peerId);
+                if (jam) {
+                    if (jam.audio) {
+                        jam.audio.pause();
+                        jam.audio.srcObject = null;
+                    }
+
+                    this.jams.delete(peerId);
+
+                    if (this.currentJam === peerId) {
+                        const nextJam = this.jams.keys().next().value;
+                        this.currentJam = nextJam || null;
+                        if (nextJam) {
+                            this.switchToJam(nextJam);
+                        }
+                    }
+
+                    this.showNotification('A jam left');
+                    this.updateUI();
+                }
+            }
+
+            notifyPeersOfDisconnection() {
+                const peersToNotify = this.getKnownPeers();
+                peersToNotify.forEach(peerId => {
+                    const conn = this.peer.connect(peerId);
+                    if (conn) {
+                        conn.on('open', () => {
+                            conn.send({ type: 'jam-ended', peerId: this.peer.id });
+                            conn.close();
+                        });
+                    }
+                });
+            }
+
+            broadcastPresence() {
+                const interval = setInterval(() => {
+                    if (!this.peer || this.peer.destroyed) {
+                        clearInterval(interval);
+                        return;
+                    }
+
+                    const peersToNotify = this.getKnownPeers();
+                    peersToNotify.forEach(peerId => {
+                        const conn = this.peer.connect(peerId);
+                        if (conn) {
+                            conn.on('open', () => {
+                                conn.send({ type: 'presence', peerId: this.peer.id });
+                            });
+                        }
+                    });
+                }, 5000);
+            }
+
+            setupHeartbeat() {
+                setInterval(() => {
+                    this.peerCountText.textContent = `${this.getKnownPeers().length} peers`;
+                }, 1000);
+            }
+
+            getKnownPeers() {
+                const peers = JSON.parse(localStorage.getItem('knownPeers') || '[]');
+                return peers.filter(p => p !== this.peer.id);
+            }
+
+            addKnownPeer(peerId) {
+                if (peerId === this.peer.id) return;
+
+                const peers = this.getKnownPeers();
+                if (!peers.includes(peerId)) {
+                    peers.push(peerId);
+                    localStorage.setItem('knownPeers', JSON.stringify(peers));
+                }
+            }
+
+            updateUI() {
+                const jamCount = this.jams.size;
+
+                if (jamCount === 0) {
+                    this.statusMessage.style.display = 'block';
+                    this.statusMessage.textContent = "Nobody's here, start a jam";
+                    this.controls.classList.add('hidden');
+                } else {
+                    this.statusMessage.style.display = 'none';
+                    this.controls.classList.remove('hidden');
+                }
+
+                if (jamCount > 0 && !this.currentJam) {
+                    this.currentJam = this.jams.keys().next().value;
+                }
+
+                this.snapToNearestChannel();
+            }
+
+            showNotification(message) {
+                const notification = document.createElement('div');
+                notification.className = 'notification';
+                notification.textContent = message;
+                document.body.appendChild(notification);
+
+                setTimeout(() => {
+                    notification.style.opacity = '0';
+                    setTimeout(() => notification.remove(), 300);
+                }, 3000);
+            }
+
+            render() {
+                const centerX = this.canvas.width / 2;
+                const centerY = this.canvas.height / 2;
+                const radius = 120;
+
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+                this.ctx.save();
+                this.ctx.translate(centerX, centerY);
+
+                if (!this.isDragging && Math.abs(this.dialAngle - this.targetAngle) > 0.01) {
+                    this.dialAngle += (this.targetAngle - this.dialAngle) * 0.1;
+                }
+
+                this.ctx.rotate(this.dialAngle);
+
+                this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+                this.ctx.lineWidth = 2;
+                this.ctx.beginPath();
+                this.ctx.arc(0, 0, radius, 0, Math.PI * 2);
+                this.ctx.stroke();
+
+                const jamCount = this.jams.size;
+                if (jamCount > 0) {
+                    const anglePerJam = (Math.PI * 2) / jamCount;
+                    const jamArray = Array.from(this.jams.entries());
+
+                    jamArray.forEach(([jamId, jamData], index) => {
+                        const angle = index * anglePerJam;
+                        const x = Math.cos(angle) * radius;
+                        const y = Math.sin(angle) * radius;
+
+                        this.ctx.fillStyle = jamId === this.currentJam ? 'rgba(255, 255, 255, 1)' : 'rgba(255, 255, 255, 0.4)';
+                        this.ctx.beginPath();
+                        this.ctx.arc(x, y, jamId === this.currentJam ? 12 : 8, 0, Math.PI * 2);
+                        this.ctx.fill();
+
+                        if (jamData.isLocal) {
+                            this.ctx.strokeStyle = '#dc2626';
+                            this.ctx.lineWidth = 3;
+                            this.ctx.beginPath();
+                            this.ctx.arc(x, y, 16, 0, Math.PI * 2);
+                            this.ctx.stroke();
+                        }
+                    });
+
+                    for (let i = 0; i < jamCount; i++) {
+                        const angle = i * anglePerJam;
+                        const innerX = Math.cos(angle) * (radius - 30);
+                        const innerY = Math.sin(angle) * (radius - 30);
+                        const outerX = Math.cos(angle) * (radius - 10);
+                        const outerY = Math.sin(angle) * (radius - 10);
+
+                        this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+                        this.ctx.lineWidth = 1;
+                        this.ctx.beginPath();
+                        this.ctx.moveTo(innerX, innerY);
+                        this.ctx.lineTo(outerX, outerY);
+                        this.ctx.stroke();
+                    }
+                }
+
+                this.ctx.restore();
+
+                if (jamCount === 0) {
+                    this.ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+                    this.ctx.beginPath();
+                    this.ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+                    this.ctx.fill();
+
+                    this.ctx.fillStyle = '#dc2626';
+                    this.ctx.beginPath();
+                    this.ctx.arc(centerX, centerY, 40, 0, Math.PI * 2);
+                    this.ctx.fill();
+
+                    this.ctx.fillStyle = 'white';
+                    this.ctx.beginPath();
+                    this.ctx.arc(centerX, centerY, 15, 0, Math.PI * 2);
+                    this.ctx.fill();
+                } else {
+                    this.ctx.save();
+                    this.ctx.translate(centerX, centerY);
+                    this.ctx.rotate(-this.dialAngle);
+
+                    this.ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(0, -radius - 25);
+                    this.ctx.lineTo(-8, -radius - 10);
+                    this.ctx.lineTo(8, -radius - 10);
+                    this.ctx.closePath();
+                    this.ctx.fill();
+
+                    this.ctx.restore();
+                }
+
+                if (this.analyser && this.isRecording) {
+                    const dataArray = new Uint8Array(this.analyser.frequencyBinCount);
+                    this.analyser.getByteFrequencyData(dataArray);
+
+                    const average = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
+                    const normalizedVolume = average / 255;
+
+                    this.ctx.strokeStyle = `rgba(255, 255, 255, ${normalizedVolume * 0.5})`;
+                    this.ctx.lineWidth = 20 * normalizedVolume;
+                    this.ctx.beginPath();
+                    this.ctx.arc(centerX, centerY, radius + 20, 0, Math.PI * 2);
+                    this.ctx.stroke();
+                }
+            }
+
+            animate() {
+                this.render();
+                requestAnimationFrame(() => this.animate());
+            }
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            new JamApp();
+        });
+    </script>
+</body>
+</html>
